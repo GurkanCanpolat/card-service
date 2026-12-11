@@ -49,7 +49,7 @@ public class CardTransactionService {
             return cardTransactionMapper.toResponse(existingCardTransaction.get());
         }
         var card = cardRepository.findById(createTransactionRequest.cardId())
-                .orElseThrow(() -> new RuntimeException("Card not found with id: " + createTransactionRequest.cardId()));
+                .orElseThrow(() -> new CardNotFoundException(createTransactionRequest.cardId()));
         if(card.getStatus() != CardStatus.ACTIVE) {
             throw new CardNotActiveException(card.getId(), card.getStatus());
         }
@@ -83,7 +83,7 @@ public class CardTransactionService {
                 .amount(createTransactionRequest.amount())
                 .currency(createTransactionRequest.currency())
                 .type(createTransactionRequest.type())
-                .status(determineTransactionStatus(createTransactionRequest.amount(), cardLimit.getAvailableLimit()))
+                .status(transactionStatus)
                 .createdAt(Instant.now())
                 .requestId(createTransactionRequest.requestId())
                 .build();

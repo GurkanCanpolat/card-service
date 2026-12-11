@@ -1,6 +1,8 @@
 package com.gurkan.card_service.exception;
 
 import com.gurkan.card_service.dto.ErrorResponse;
+import com.gurkan.card_service.idempotency.exception.IdempotencyConflictException;
+import com.gurkan.card_service.idempotency.exception.IdempotencyRequestInProgressException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -10,9 +12,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.time.Instant;
 
 @RestControllerAdvice
-@ResponseStatus(HttpStatus.NOT_FOUND)
 public class GlobalExceptionHandler {
     @ExceptionHandler(CardNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
     public ErrorResponse handleCardNotFoundException(
             CardNotFoundException exception,
             HttpServletRequest request
@@ -27,6 +29,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(CustomerNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
     public ErrorResponse handleCustomernotFoundException(
             CustomerNotFoundException exception,
             HttpServletRequest request
@@ -41,6 +44,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(InvalidCardStatusTransitionException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ErrorResponse handleInvalidCardStatusTransitionException(
             InvalidCardStatusTransitionException exception,
             HttpServletRequest request
@@ -90,6 +94,35 @@ public class GlobalExceptionHandler {
                 Instant.now(),
                 HttpStatus.BAD_GATEWAY.value(),
                 HttpStatus.BAD_GATEWAY.getReasonPhrase(),
+                exception.getMessage(),
+                request.getRequestURI()
+        );
+    }
+    @ExceptionHandler(IdempotencyConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleIdempotencyConflictException(
+            IdempotencyConflictException exception,
+            HttpServletRequest request
+    ) {
+        return new ErrorResponse(
+                Instant.now(),
+                HttpStatus.CONFLICT.value(),
+                HttpStatus.CONFLICT.getReasonPhrase(),
+                exception.getMessage(),
+                request.getRequestURI()
+        );
+    }
+
+    @ExceptionHandler(IdempotencyRequestInProgressException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleIdempotencyRequestInProgressException(
+            IdempotencyRequestInProgressException exception,
+            HttpServletRequest request
+    ) {
+        return new ErrorResponse(
+                Instant.now(),
+                HttpStatus.CONFLICT.value(),
+                HttpStatus.CONFLICT.getReasonPhrase(),
                 exception.getMessage(),
                 request.getRequestURI()
         );

@@ -1,5 +1,6 @@
 services:
   card-service:
+    platform: linux/arm64
     build:
       context: .
       dockerfile: Dockerfile
@@ -15,6 +16,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: ${SPRING_KAFKA_BOOTSTRAP_SERVERS}
   sonarqube:
+    platform: linux/arm64
     image: sonarqube:lts-community
     container_name: sonarqube
     ports:
@@ -22,6 +24,7 @@ services:
     environment:
       SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
   postgres:
+    platform: linux/arm64
     image: postgres:17
     container_name: card-postgres
     volumes:
@@ -33,6 +36,7 @@ services:
     ports:
       - "5432:5432"
   kafka:
+    platform: linux/arm64
     image: apache/kafka:latest
     container_name: card-kafka
     ports:
@@ -52,6 +56,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
       KAFKA_NUM_PARTITIONS: "3"
   prometheus:
+    platform: linux/arm64
     image: prom/prometheus:latest
     container_name: card-prometheus
     ports:
@@ -61,6 +66,7 @@ services:
     depends_on:
       - card-service
   grafana:
+    platform: linux/arm64
     image: grafana/grafana:latest
     container_name: card-grafana
     ports:
