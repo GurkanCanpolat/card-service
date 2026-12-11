@@ -8,6 +8,7 @@ A Spring Boot–based card management and transaction processing application dem
 * Card creation and management
 * Card transaction processing
 * Transaction reversal
+* Persistent HTTP idempotency for transaction creation
 * PostgreSQL persistence
 * Kafka-based event publishing and consumption
 * Transactional outbox processing
@@ -91,6 +92,10 @@ docker compose ps
 | Prometheus         | `http://localhost:9090`                       |
 | Grafana            | `http://localhost:3000`                       |
 
+Transaction creation (`POST /api/transactions`) requires an `Idempotency-Key` header
+containing 1–128 characters. Reusing the key with the same request returns the stored
+response; reusing it with a different request returns `409 Conflict`.
+
 ## Monitoring
 
 The application exposes JVM, HTTP, process, and custom business metrics through Micrometer and Spring Boot Actuator.
@@ -105,7 +110,6 @@ Grafana uses Prometheus as its data source.
 
 ## Planned Improvements
 
-* Persistent HTTP idempotency
 * Idempotent Kafka consumers
 * API rate limiting
 * Resilience4j circuit breaker

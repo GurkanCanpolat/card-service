@@ -27,6 +27,6 @@ public class TransactionEventProducer {
                 topic,
                 key,
                 payload
-        );
+        ).join();
     }
 }

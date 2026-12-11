@@ -40,6 +40,7 @@ public class OutboxPublisherService {
                 event.setStatus(OutboxEventStatus.FAILED);
                 event.setErrorMessage(exception.getMessage());
                 outboxEventRepository.save(event);
+                log.error("Failed to publish outbox event. id={}", event.getId(), exception);
             }
         }
     }
@@ -53,9 +54,6 @@ public class OutboxPublisherService {
 
         eventDispatcher.dispatch(event);
 
-        if ("TRANSACTION_CREATED".equals(event.getEventType())) {
-            eventDispatcher.dispatch(event);
-        }
         producer.publish(
                 KafkaTopics.TRANSACTION_EVENTS,
                 event.getAggregateId().toString(),

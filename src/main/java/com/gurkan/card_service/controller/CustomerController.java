@@ -15,7 +15,7 @@ import java.util.UUID;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("api/customers")
+@RequestMapping("/api/customers")
 public class CustomerController {
     private  final CustomerService customerService;
     private final CardService cardService;
