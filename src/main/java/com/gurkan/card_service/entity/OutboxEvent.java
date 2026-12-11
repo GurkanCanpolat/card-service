@@ -34,4 +34,8 @@ public class OutboxEvent {
 
     private Instant publishedAt;
     private String errorMessage;
+
+    @Builder.Default
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount = 0;
 }

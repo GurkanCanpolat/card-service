@@ -16,7 +16,19 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
-@Table(name = "card_transactions")
+@Table(
+        name = "card_transactions",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_card_transactions_request_id",
+                        columnNames = "request_id"
+                ),
+                @UniqueConstraint(
+                        name = "uk_card_transactions_original_transaction_id",
+                        columnNames = "original_transaction_id"
+                )
+        }
+)
 public class CardTransaction {
     @Id
     private UUID id;

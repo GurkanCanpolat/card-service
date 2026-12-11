@@ -10,6 +10,7 @@ import com.gurkan.card_service.enums.CardStatus;
 import com.gurkan.card_service.enums.CardType;
 import com.gurkan.card_service.enums.TransactionStatus;
 import com.gurkan.card_service.enums.TransactionType;
+import com.gurkan.card_service.exception.InvalidTransactionTypeException;
 import com.gurkan.card_service.mapper.CardTransactionMapper;
 import com.gurkan.card_service.repository.CardLimitRepository;
 import com.gurkan.card_service.repository.CardRepository;
@@ -64,7 +65,7 @@ public class CardTransactionServiceTest {
     private CardTransactionService transactionService;
 
     @Test
-    void shouldApproveTransactionAndDecreaseAvailableLimit() {
+    void shouldApproveTransactionAndDecreaseAvailableLimit() throws Exception {
         UUID cardId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
@@ -108,11 +109,16 @@ public class CardTransactionServiceTest {
         when(customerRepository.findById(any(UUID.class)))
                 .thenReturn(Optional.of(customer));
 
-        when(cardLimitRepository.findByCardId(any(UUID.class)))
+        when(cardLimitRepository.findByCardIdForUpdate(any(UUID.class)))
                 .thenReturn(Optional.of(cardLimit));
 
-        when(transactionRepository.save(any(CardTransaction.class)))
+        when(transactionRepository.sumDailySpend(any(), any(), any(), any(), any()))
+                .thenReturn(BigDecimal.ZERO);
+
+        when(transactionRepository.saveAndFlush(any(CardTransaction.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        when(objectMapper.writeValueAsString(any()))
+                .thenReturn("{}");
 
         when(transactionMapper.toResponse(any(CardTransaction.class)))
                 .thenAnswer(invocation -> {
@@ -138,8 +144,8 @@ public class CardTransactionServiceTest {
                 .isEqualByComparingTo(BigDecimal.valueOf(7_500));
 
         verify(cardRepository).findById(cardId);
-        verify(cardLimitRepository).findByCardId(cardId);
-        verify(transactionRepository).save(any(CardTransaction.class));
+        verify(cardLimitRepository).findByCardIdForUpdate(cardId);
+        verify(transactionRepository).saveAndFlush(any(CardTransaction.class));
         verify(cardLimitRepository).save(cardLimit);
     }
 
@@ -176,8 +182,10 @@ public class CardTransactionServiceTest {
         when(transactionRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
         when(cardRepository.findById(cardId)).thenReturn(Optional.of(card));
         when(customerRepository.findById(customerId)).thenReturn(Optional.of(customer));
-        when(cardLimitRepository.findByCardId(cardId)).thenReturn(Optional.of(cardLimit));
-        when(transactionRepository.save(any(CardTransaction.class)))
+        when(cardLimitRepository.findByCardIdForUpdate(cardId)).thenReturn(Optional.of(cardLimit));
+        when(transactionRepository.sumDailySpend(any(), any(), any(), any(), any()))
+                .thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.saveAndFlush(any(CardTransaction.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(objectMapper.writeValueAsString(any()))
                 .thenReturn("{}");
@@ -200,8 +208,81 @@ public class CardTransactionServiceTest {
 
         assertThat(response.status()).isEqualTo(TransactionStatus.APPROVED);
         assertThat(cardLimit.getAvailableLimit()).isEqualByComparingTo(BigDecimal.ZERO);
-        verify(transactionRepository).save(argThat(transaction ->
+        verify(transactionRepository).saveAndFlush(argThat(transaction ->
                 transaction.getStatus() == TransactionStatus.APPROVED
         ));
+    }
+
+    @Test
+    void shouldDeclineTransactionThatWouldExceedDailyTryLimit() throws Exception {
+        UUID cardId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID customerId = UUID.randomUUID();
+        BigDecimal amount = BigDecimal.valueOf(1_500);
+
+        Card card = Card.builder()
+                .id(cardId)
+                .customerId(customerId)
+                .cardType(CardType.CREDIT)
+                .status(CardStatus.ACTIVE)
+                .build();
+        CardLimit cardLimit = CardLimit.builder()
+                .id(UUID.randomUUID())
+                .cardId(cardId)
+                .totalLimit(BigDecimal.valueOf(20_000))
+                .availableLimit(BigDecimal.valueOf(20_000))
+                .build();
+        CreateTransactionRequest request = new CreateTransactionRequest(
+                cardId,
+                requestId,
+                amount,
+                "TRY",
+                TransactionType.PURCHASE
+        );
+
+        when(transactionRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
+        when(cardRepository.findById(cardId)).thenReturn(Optional.of(card));
+        when(customerRepository.findById(customerId))
+                .thenReturn(Optional.of(Customer.builder().id(customerId).build()));
+        when(cardLimitRepository.findByCardIdForUpdate(cardId)).thenReturn(Optional.of(cardLimit));
+        when(transactionRepository.sumDailySpend(any(), any(), any(), any(), any()))
+                .thenReturn(BigDecimal.valueOf(9_000));
+        when(transactionRepository.saveAndFlush(any(CardTransaction.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(transactionMapper.toResponse(any(CardTransaction.class)))
+                .thenAnswer(invocation -> {
+                    CardTransaction transaction = invocation.getArgument(0);
+                    return new TransactionResponse(
+                            transaction.getId(),
+                            transaction.getCardId(),
+                            transaction.getOriginalTransactionId(),
+                            transaction.getAmount(),
+                            transaction.getCurrency(),
+                            transaction.getType(),
+                            transaction.getStatus(),
+                            transaction.getCreatedAt()
+                    );
+                });
+
+        TransactionResponse response = transactionService.createTransaction(request);
+
+        assertThat(response.status()).isEqualTo(TransactionStatus.DECLINED);
+        assertThat(cardLimit.getAvailableLimit()).isEqualByComparingTo(BigDecimal.valueOf(20_000));
+    }
+
+    @Test
+    void shouldRejectRefundsFromTransactionCreationEndpoint() {
+        CreateTransactionRequest request = new CreateTransactionRequest(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                BigDecimal.valueOf(100),
+                "TRY",
+                TransactionType.REFUND
+        );
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> transactionService.createTransaction(request)
+        ).isInstanceOf(InvalidTransactionTypeException.class);
     }
 }
