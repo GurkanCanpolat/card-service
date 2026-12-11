@@ -31,6 +31,7 @@ public class CardService {
     private final CardLimitRepository cardLimitRepository;
     private final CardMapper cardMapper;
 
+    @Transactional
     public CardResponse createCard(CreateCardRequest request) {
 
         Customer customer =customerRepository.findById(request.customerId())

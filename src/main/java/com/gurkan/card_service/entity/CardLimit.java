@@ -1,8 +1,6 @@
 package com.gurkan.card_service.entity;
 
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -15,7 +13,13 @@ import java.util.UUID;
 @AllArgsConstructor
 @NoArgsConstructor
 @Entity
-@Table(name = "card_limits")
+@Table(
+        name = "card_limits",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_card_limits_card_id",
+                columnNames = "card_id"
+        )
+)
 public class CardLimit {
     @Id
     private UUID id;

@@ -78,7 +78,7 @@ public class IdempotencyService {
         return Optional.empty();
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void complete(
             String idempotencyKey,
             IdempotencyOperation operation,

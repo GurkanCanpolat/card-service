@@ -12,7 +12,9 @@ import com.gurkan.card_service.service.CardTransactionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,7 +31,7 @@ public class CardTransactionController {
     private final ObjectMapper objectMapper;
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public ResponseEntity<String> createTransaction(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody CreateTransactionRequest request
@@ -57,6 +59,7 @@ public class CardTransactionController {
     ) {
         return ResponseEntity
                 .status(storedResponse.statusCode())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(storedResponse.body());
     }
     private ResponseEntity<String> createAndStoreTransactionResponse(
@@ -78,6 +81,7 @@ public class CardTransactionController {
 
             return ResponseEntity
                     .status(HttpStatus.CREATED)
+                    .contentType(MediaType.APPLICATION_JSON)
                     .body(responseBody);
 
         } catch (JsonProcessingException exception) {

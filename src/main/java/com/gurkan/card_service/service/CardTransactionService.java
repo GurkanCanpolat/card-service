@@ -17,14 +17,17 @@ import com.gurkan.card_service.mapper.CardTransactionMapper;
 import com.gurkan.card_service.metrics.TransactionMetrics;
 import com.gurkan.card_service.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.ZoneOffset;
 
 @Service
 @RequiredArgsConstructor
@@ -39,60 +42,79 @@ public class CardTransactionService {
     private final TransactionMetrics transactionMetrics;
 
     private static final BigDecimal DAILY_TRANSACTION_LIMIT = BigDecimal.valueOf(10_000);
+    private static final List<TransactionStatus> DAILY_LIMIT_STATUSES = List.of(
+            TransactionStatus.APPROVED,
+            TransactionStatus.PENDING_SETTLEMENT,
+            TransactionStatus.SETTLED
+    );
+    private static final List<TransactionType> DAILY_LIMIT_TYPES = List.of(
+            TransactionType.PURCHASE,
+            TransactionType.CASH_WITHDRAWAL
+    );
 
     @Transactional
-    public TransactionResponse createTransaction(CreateTransactionRequest createTransactionRequest){
+    public TransactionResponse createTransaction(CreateTransactionRequest request) {
+        validateTransactionType(request.type());
 
-        Optional<CardTransaction> existingCardTransaction = cardTransactionRepository.findByRequestId(createTransactionRequest.requestId());
-
-        if(existingCardTransaction.isPresent()){
-            return cardTransactionMapper.toResponse(existingCardTransaction.get());
+        Optional<CardTransaction> existingTransaction =
+                cardTransactionRepository.findByRequestId(request.requestId());
+        if (existingTransaction.isPresent()) {
+            return returnExistingOrThrowConflict(existingTransaction.get(), request);
         }
-        var card = cardRepository.findById(createTransactionRequest.cardId())
-                .orElseThrow(() -> new CardNotFoundException(createTransactionRequest.cardId()));
-        if(card.getStatus() != CardStatus.ACTIVE) {
+
+        var card = cardRepository.findById(request.cardId())
+                .orElseThrow(() -> new CardNotFoundException(request.cardId()));
+        if (card.getStatus() != CardStatus.ACTIVE) {
             throw new CardNotActiveException(card.getId(), card.getStatus());
         }
 
         customerRepository.findById(card.getCustomerId())
                 .orElseThrow(() -> new CustomerNotFoundException(card.getCustomerId()));
 
-        CardLimit cardLimit = cardLimitRepository.findByCardId(card.getId())
+        CardLimit cardLimit = cardLimitRepository.findByCardIdForUpdate(card.getId())
                 .orElseThrow(() -> new CardLimitNotFoundException(card.getId()));
 
-        TransactionStatus transactionStatus =
-                determineTransactionStatus(createTransactionRequest.amount(), cardLimit.getAvailableLimit());
+        existingTransaction = cardTransactionRepository.findByRequestId(request.requestId());
+        if (existingTransaction.isPresent()) {
+            return returnExistingOrThrowConflict(existingTransaction.get(), request);
+        }
+
+        TransactionStatus transactionStatus = determineTransactionStatus(request, cardLimit);
 
         if (transactionStatus == TransactionStatus.APPROVED) {
             cardLimit.setAvailableLimit(
-                    cardLimit.getAvailableLimit().subtract(createTransactionRequest.amount())
+                    cardLimit.getAvailableLimit().subtract(request.amount())
             );
             cardLimit.setUpdatedAt(Instant.now());
             cardLimitRepository.save(cardLimit);
-            transactionMetrics.recordApproved();
-        }
-      else if (transactionStatus == TransactionStatus.DECLINED) {
-            transactionMetrics.recordDeclined();
-        }else {
-            transactionMetrics.recordReversed();
         }
 
         CardTransaction transaction = CardTransaction.builder()
                 .id(UUID.randomUUID())
-                .cardId(createTransactionRequest.cardId())
-                .amount(createTransactionRequest.amount())
-                .currency(createTransactionRequest.currency())
-                .type(createTransactionRequest.type())
+                .cardId(request.cardId())
+                .amount(request.amount())
+                .currency(request.currency())
+                .type(request.type())
                 .status(transactionStatus)
                 .createdAt(Instant.now())
-                .requestId(createTransactionRequest.requestId())
+                .requestId(request.requestId())
                 .build();
-        var savedTransaction = cardTransactionRepository.save(transaction);
+        CardTransaction savedTransaction;
+        try {
+            savedTransaction = cardTransactionRepository.saveAndFlush(transaction);
+        } catch (DataIntegrityViolationException exception) {
+            throw new TransactionRequestConflictException(request.requestId());
+        }
 
-        createTransactionCreatedOutboxEvent(savedTransaction);
+        createOutboxEvent(savedTransaction, "TRANSACTION_CREATED");
+        if (transactionStatus == TransactionStatus.APPROVED) {
+            transactionMetrics.recordApproved();
+        } else {
+            transactionMetrics.recordDeclined();
+        }
         return cardTransactionMapper.toResponse(savedTransaction);
-
     }
+
     public List<TransactionResponse> getTransactionsByCardId(UUID cardId) {
         cardRepository.findById(cardId)
                 .orElseThrow(() -> new CardNotFoundException(cardId));
@@ -103,19 +125,63 @@ public class CardTransactionService {
                 .toList();
     }
     private TransactionStatus determineTransactionStatus(
-            BigDecimal amount,
-            BigDecimal availableLimit
+            CreateTransactionRequest request,
+            CardLimit cardLimit
     ) {
-        if (amount.compareTo(availableLimit) > 0) {
+        if (request.amount().compareTo(cardLimit.getAvailableLimit()) > 0
+                || exceedsDailyLimit(request, cardLimit.getCardId())) {
             return TransactionStatus.DECLINED;
         }
 
         return TransactionStatus.APPROVED;
     }
 
+    private boolean exceedsDailyLimit(CreateTransactionRequest request, UUID cardId) {
+        if (!"TRY".equalsIgnoreCase(request.currency())) {
+            return false;
+        }
+
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Instant start = today.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant end = today.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        BigDecimal dailySpend = Optional.ofNullable(
+                cardTransactionRepository.sumDailySpend(
+                        cardId,
+                        start,
+                        end,
+                        DAILY_LIMIT_STATUSES,
+                        DAILY_LIMIT_TYPES
+                )
+        ).orElse(BigDecimal.ZERO);
+
+        return dailySpend.add(request.amount()).compareTo(DAILY_TRANSACTION_LIMIT) > 0;
+    }
+
+    private void validateTransactionType(TransactionType type) {
+        if (type != TransactionType.PURCHASE
+                && type != TransactionType.CASH_WITHDRAWAL) {
+            throw new InvalidTransactionTypeException(type);
+        }
+    }
+
+    private TransactionResponse returnExistingOrThrowConflict(
+            CardTransaction existingTransaction,
+            CreateTransactionRequest request
+    ) {
+        boolean sameRequest = existingTransaction.getCardId().equals(request.cardId())
+                && existingTransaction.getAmount().compareTo(request.amount()) == 0
+                && existingTransaction.getCurrency().equalsIgnoreCase(request.currency())
+                && existingTransaction.getType() == request.type();
+        if (!sameRequest) {
+            throw new TransactionRequestConflictException(request.requestId());
+        }
+
+        return cardTransactionMapper.toResponse(existingTransaction);
+    }
+
     @Transactional
     public TransactionResponse reverseTransaction(UUID transactionId) {
-        CardTransaction originalTransaction = cardTransactionRepository.findById(transactionId)
+        CardTransaction originalTransaction = cardTransactionRepository.findByIdForUpdate(transactionId)
                 .orElseThrow(() -> new InvalidTransactionReversalException(
                         transactionId,
                         "Original transaction not found"
@@ -123,7 +189,7 @@ public class CardTransactionService {
 
         validateReversal(originalTransaction);
 
-        CardLimit cardLimit = cardLimitRepository.findByCardId(originalTransaction.getCardId())
+        CardLimit cardLimit = cardLimitRepository.findByCardIdForUpdate(originalTransaction.getCardId())
                 .orElseThrow(() -> new CardLimitNotFoundException(originalTransaction.getCardId()));
 
         CardTransaction reversalTransaction = CardTransaction.builder()
@@ -141,16 +207,17 @@ public class CardTransactionService {
         originalTransaction.setStatus(TransactionStatus.REVERSED);
         originalTransaction.setUpdatedAt(Instant.now());
 
-        cardLimit.setAvailableLimit(
-                cardLimit.getAvailableLimit().add(originalTransaction.getAmount())
-        );
+        BigDecimal restoredLimit = cardLimit.getAvailableLimit().add(originalTransaction.getAmount());
+        cardLimit.setAvailableLimit(restoredLimit.min(cardLimit.getTotalLimit()));
         cardLimit.setUpdatedAt(Instant.now());
 
         cardTransactionRepository.save(originalTransaction);
         cardLimitRepository.save(cardLimit);
 
         CardTransaction savedReversalTransaction =
-                cardTransactionRepository.save(reversalTransaction);
+                cardTransactionRepository.saveAndFlush(reversalTransaction);
+        createOutboxEvent(savedReversalTransaction, "TRANSACTION_REVERSED");
+        transactionMetrics.recordReversed();
 
         return cardTransactionMapper.toResponse(savedReversalTransaction);
     }
@@ -178,7 +245,7 @@ public class CardTransactionService {
         }
     }
 
-    private void createTransactionCreatedOutboxEvent(CardTransaction transaction) {
+    private void createOutboxEvent(CardTransaction transaction, String eventType) {
         TransactionCreatedEvent event = new TransactionCreatedEvent(
                 transaction.getId(),
                 transaction.getRequestId(),
@@ -195,7 +262,7 @@ public class CardTransactionService {
                     .id(UUID.randomUUID())
                     .aggregateType("CARD_TRANSACTION")
                     .aggregateId(transaction.getId())
-                    .eventType("TRANSACTION_CREATED")
+                    .eventType(eventType)
                     .payload(objectMapper.writeValueAsString(event))
                     .status(OutboxEventStatus.PENDING)
                     .createdAt(Instant.now())

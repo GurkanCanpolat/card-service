@@ -51,7 +51,10 @@ public class CardController {
     }
 
     @PatchMapping("/{cardId}/status")
-    public CardResponse updateCardStatus(@PathVariable UUID cardId, @RequestBody UpdateCardStatusRequest request) {
+    public CardResponse updateCardStatus(
+            @PathVariable UUID cardId,
+            @Valid @RequestBody UpdateCardStatusRequest request
+    ) {
         return cardService.updateCardStatus(cardId, request);
     }
     @PatchMapping("/{cardId}/limit")

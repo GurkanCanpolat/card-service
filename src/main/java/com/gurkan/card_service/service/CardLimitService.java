@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -29,11 +30,16 @@ public class CardLimitService {
         Card card = cardRepository.findById(cardId)
                 .orElseThrow(() -> new CardNotFoundException(cardId));
 
-        CardLimit cardLimit = cardLimitRepository.findByCardId(card.getId())
+        CardLimit cardLimit = cardLimitRepository.findByCardIdForUpdate(card.getId())
                 .orElseThrow(() -> new CardLimitNotFoundException(card.getId()));
 
+        BigDecimal amountAlreadyUsed = cardLimit.getTotalLimit()
+                .subtract(cardLimit.getAvailableLimit())
+                .max(BigDecimal.ZERO);
         cardLimit.setTotalLimit(request.totalLimit());
-        cardLimit.setAvailableLimit(request.totalLimit());
+        cardLimit.setAvailableLimit(
+                request.totalLimit().subtract(amountAlreadyUsed).max(BigDecimal.ZERO)
+        );
         cardLimit.setUpdatedAt(Instant.now());
 
         CardLimit updatedLimit = cardLimitRepository.save(cardLimit);

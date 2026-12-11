@@ -95,6 +95,9 @@ docker compose ps
 Transaction creation (`POST /api/transactions`) requires an `Idempotency-Key` header
 containing 1–128 characters. Reusing the key with the same request returns the stored
 response; reusing it with a different request returns `409 Conflict`.
+Transaction creation supports purchases and cash withdrawals. TRY spending is limited
+to 10,000 per card per UTC calendar day. Outbox events are retried up to three times
+before being marked failed.
 
 ## Monitoring
 
